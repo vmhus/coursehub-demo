@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from .database import engine
 from .schemas import EnrollmentCreate
+from backend.app.section_filters import filter_sections
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +18,10 @@ app = FastAPI(
     version="0.4.0",
     description="API thuc hanh Buoi 4 - transaction, locking va hieu nang",
 )
+
+from backend.app.demo_guard import demo_read_only_guard
+
+app.middleware("http")(demo_read_only_guard)
 
 app.add_middleware(
     CORSMiddleware,
@@ -81,14 +86,21 @@ def get_course(course_code: str) -> dict[str, object]:
     return dict(row)
 
 @app.get("/sections")
-def list_sections(available_only: bool = False) -> list[dict[str, object]]:
+def list_sections(
+    course_code: str | None = None,
+    available_only: bool = False,
+) -> list[dict[str, object]]:
     sql = "SELECT class_id, course_code, capacity, enrolled, remaining FROM v_section_summary"
     if available_only:
         sql += " WHERE remaining > 0"
     sql += " ORDER BY class_id"
     with engine.connect() as connection:
         rows = connection.execute(text(sql)).mappings().all()
-    return [dict(row) for row in rows]
+    return filter_sections(
+        rows,
+        course_code=course_code,
+        available_only=available_only,
+    )
 
 @app.get("/students/{student_id}/enrollments")
 def list_student_enrollments(student_id: str) -> list[dict[str, object]]:
