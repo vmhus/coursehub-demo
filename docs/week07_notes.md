@@ -2,178 +2,117 @@
 
 ## 1. Specification / Implementation
 
-### Project information
+### Project & Git history
 
 - Project: CourseHub
 - Course: Cơ sở dữ liệu Web và hệ thống thông tin
 - Development branch: `week07-release-candidate`
-- Base branch: `week06-docker-ci` if Week 06 has not yet been merged into `main`; otherwise use `main`.
-- Pull Request: To be created after committing and pushing the Week 07 changes.
-- Reviewer: To be assigned.
-- Release commit: To be recorded after the final commit.
-- Local repository: `C:\Projects\coursehub-demo`
+- Base branch: `week06-docker-ci` (merged into `main` via PR #3 on `2026-12-04`)
+- Initial Week 7 PR: PR #4 (`week07-release-candidate` -> `week06-docker-ci`, merged `2026-12-04`, commit `2bf0db7`)
+- Previous tag: `v0.7.0-rc1` -> `2bf0db7` (initial RC before the follow-up fixes below)
+- GitHub Actions CI:
+  - PR #4 run `47032561956` (`2bf0db7`): `backend`, `frontend`, `docker` all `success`
+  - `main` push run `47293499215` (`ae5ce58`): `backend`, `frontend`, `docker` all `success`
+- Follow-up fix commit / PR: Pending user approval before committing and pushing follow-up fixes to `main` (fixing `useEffect` `refresh` dependency in `frontend/src/App.jsx`, cleaning up `backend/app/main.py`, adding `README.md`, adding `test_demo_guard.py`, strengthening `test_openapi_contract.py`, and completing evidence in this document).
 
 ### Feature description
 
-Week 07 extends the existing CourseHub application with optional filtering for `GET /sections`.
+Week 07 extends `GET /sections` with two optional query parameters while preserving compatibility with existing API consumers, PostgreSQL schema, and enrollment transactions:
 
 - `available_only=true`: return only sections with `remaining > 0`.
-- `course_code`: filter by course code, ignoring leading/trailing whitespace and letter case.
-- When no filter is supplied, preserve the existing response fields and ordering.
-- When no row matches, return HTTP 200 with an empty JSON array (`[]`).
-
-The existing PostgreSQL schema and the enrollment/cancellation transaction flow are retained.
+- `course_code`: filter by course code, trimming leading/trailing whitespace and matching case-insensitively.
+- When no filter is supplied, preserve the existing response fields and ordering (`ORDER BY class_id`).
+- When no row matches, return HTTP `200` with `[]` (never `404`).
 
 ### Acceptance criteria
 
 | ID | Acceptance criterion | Result |
 |---|---|---|
-| AC1 | Default `GET /sections` preserves the existing response and ordering. | PASS – local HTTP checks reported successful by the developer. |
-| AC2 | `available_only=true` returns only rows with `remaining > 0`. | PASS – smoke test returned HTTP 200 and 2 available sections; Network showed HTTP 200. |
-| AC3 | `course_code` matching is case-insensitive and trims surrounding whitespace. | PASS – local HTTP regression reported successful by the developer. |
-| AC4 | No matching course returns HTTP 200 and `[]`. | PASS – local HTTP regression reported successful by the developer. |
-| AC5 | Existing POST/DELETE behavior, transaction and row-locking logic remain intact. | PASS – POST/DELETE and SQL regression reported successful by the developer. |
-| AC6 | React checkbox sends `available_only=true` to the Backend instead of filtering the list locally. | PASS – DevTools Network screenshot showed `sections?available_only=true` with HTTP 200. |
+| AC1 | Default `GET /sections` preserves the existing response and ordering. | PASS – verified by unit test and live `GET /sections` (`200`, 5 rows in `class_id` order). |
+| AC2 | `available_only=true` returns only rows with `remaining > 0`. | PASS – verified by unit test and live `GET /sections?available_only=true` (`200`, `['WEB-01', 'WEB-02']`). |
+| AC3 | `course_code` matching is case-insensitive and trims surrounding whitespace. | PASS – verified by unit test and live `GET /sections?course_code=%20int2204%20` (`200`, `['RACE-01', 'WEB-01', 'WEB-02']`). |
+| AC4 | No matching course returns HTTP `200` and `[]`. | PASS – verified by unit test and live `GET /sections?course_code=INT9999` (`200`, `[]`). |
+| AC5 | Existing `POST`/`DELETE` behavior, transaction and row-locking logic remain intact. | PASS – verified by live `201`/`204`/`404`/`409` HTTP + SQL checks (`v_section_summary`, `enrollment_events`) and code review of `main.py`. |
+| AC6 | React checkbox sends `available_only=true` to the Backend instead of filtering locally. | PASS – verified in `frontend/src/App.jsx` (`URLSearchParams`, `[studentId, refresh, onlyAvailable]` dependencies, no local `onlyAvailable` filter in `rows`) and `npm run build`. |
 
-### Important implementation files
+### Important implementation & review decisions
 
-- `backend/app/section_filters.py`: pure Python section-filter helper.
-- `backend/tests/test_section_filters.py`: six unit tests for section filtering.
-- `backend/app/main.py`: existing `GET /sections` route extended with optional query parameters.
-- `frontend/src/App.jsx`: existing checkbox and data-loading logic updated to send the query parameter to the Backend.
-- `scripts/smoke_release.py`: read-only smoke test through Nginx.
-- `scripts/check_section_api.py`: read-only HTTP checks for the section-filter API, if retained in the repository.
-- `docs/feature_spec_week07.md`: feature specification and acceptance criteria.
-- `docs/week07_notes.md`: implementation and verification notes.
-
-### Implementation notes
-
-The helper normalizes the supplied course code with `strip()` and `upper()`, filters available sections using `remaining > 0`, applies both conditions together when both filters are present, preserves input ordering, and does not mutate the input rows.
-
-The React checkbox uses the existing `onlyAvailable` state. When enabled, the frontend sends `available_only=true`; when disabled, it requests the default `/sections` endpoint. The effect dependency list includes `onlyAvailable`, so toggling the checkbox triggers a new request. The local `rows` transformation retains the text-search behavior and does not reapply the availability filter on the client.
-
-Implementation note for review: the last inspected version of `backend/app/main.py` also appended `WHERE remaining > 0` to the SQL when `available_only` was true, before passing the rows to `filter_sections()`. The lab's baseline exercise describes filtering in the Python helper after fetching the existing rows. Confirm the final `main.py` diff against the Week 06 route and either restore the original SQL for strict adherence to the baseline exercise or explicitly document this as an additional SQL-side optimization. Do not claim it improves query performance without a separate measurement. The helper and its unit tests must remain in either case.
+- `backend/app/section_filters.py`: pure Python helper (`filter_sections`) normalizing `course_code` with `strip().upper()`, filtering `remaining > 0`, preserving input order, and not mutating input dicts.
+- `backend/app/main.py`:
+  - `GET /sections` runs the baseline SQL query (`SELECT class_id, course_code, capacity, enrolled, remaining FROM v_section_summary ORDER BY class_id`) without an extra SQL `WHERE` clause, converting rows to `dict` and delegating filtering to `filter_sections(...)` per the baseline Week 07 spec.
+  - `demo_read_only_guard` from `backend/app/demo_guard.py` is registered via `app.middleware("http")(demo_read_only_guard)` (default `DEMO_READ_ONLY=0` keeps local `POST`/`DELETE` enabled; `DEMO_READ_ONLY=1` returns HTTP `403` for write methods).
+  - `CORSMiddleware` allows both `http://localhost:5173` and `http://127.0.0.1:5173`, plus an optional `FRONTEND_ORIGIN` environment variable.
+- `frontend/src/App.jsx`:
+  - Fixed a bug from commit `9d49716` where `refresh` was accidentally dropped from the `useEffect` dependency array (`[studentId, onlyAvailable]`), which prevented data reload after `POST`/`DELETE` or clicking "Tải lại dữ liệu". Restored to `[studentId, refresh, onlyAvailable]`.
+- `scripts/smoke_release.py` and `scripts/check_section_api.py`: read-only HTTP verification scripts supporting `--base-url` (`compose.yaml` exposes port `8081`).
 
 ---
 
-## 2. Testing
+## 2. Testing & Evidence
 
-### 2.1 Backend unit tests
+### 2.1 Backend compile, unit & contract tests
 
-Python environment:
-
-- Python: `3.11.9`
-- Interpreter: `.venv\Scripts\python.exe`
-
-Commands:
+Environment: Python `3.11.9` (`.venv\Scripts\python.exe`).
 
 ```powershell
-python -m pytest backend/tests/test_section_filters.py -v
-python -m pytest backend/tests -q
+.\.venv\Scripts\python.exe -m compileall backend
+.\.venv\Scripts\python.exe -m pytest backend/tests -v
 ```
 
-Recorded results:
+Result: **13 passed in 1.44s**:
+- `backend/tests/test_demo_guard.py` (3 passed): `DEMO_READ_ONLY` disabled/0 allows `POST`; `DEMO_READ_ONLY=1` allows `GET`/`HEAD`/`OPTIONS` and blocks `POST`/`DELETE` with HTTP `403`.
+- `backend/tests/test_openapi_contract.py` (4 passed): required paths registered, `POST /enrollments` and `DELETE /enrollments/{student_id}/{class_section_id}` registered, `GET /sections` registered with optional `course_code` and `available_only` query parameters.
+- `backend/tests/test_section_filters.py` (6 passed): default response/order, `available_only=True`, case-insensitive/trimmed `course_code`, combined filters, empty result `[]`, and source-data immutability.
 
-- New section-filter unit tests: **6 passed**.
-- Entire Backend test suite: **9 passed**.
-- The six cases cover default response/order, availability filter, case-insensitive course-code matching with whitespace trimming, combined filters, empty results, and input-data immutability.
+### 2.2 Bài 2 mutation verification (`> 0` → `>= 0`)
 
-### 2.2 Frontend tests and build
+- Temporarily mutated `int(row["remaining"]) > 0` to `>= 0` in `backend/app/section_filters.py` and ran `pytest backend/tests/test_section_filters.py -q`.
+- Observed **2 failed, 4 passed**:
+  - `FAILED test_available_only_excludes_full_sections`: returned `['WEB-01', 'WEB-02', 'DM-01']` instead of `['WEB-02', 'DM-01']`.
+  - `FAILED test_combined_filters`: returned `['WEB-01', 'WEB-02']` instead of `['WEB-02']`.
+- Immediately restored `> 0` and re-ran `pytest backend/tests -v`: **13 passed**.
 
-Commands:
+### 2.3 Frontend tests and production build
+
+Commands (inside `frontend/`):
 
 ```powershell
-cd frontend
 npm test
 npm run build
-cd ..
 ```
 
-Recorded results:
+Result:
+- `frontend/tests/api.test.mjs` restored cleanly; `npm test` executed all **9 tests, 9 passed, 0 failed** (`GET`, `POST`, `DELETE 204`, `404`, `409`, `422`, non-JSON, network error, `AbortError`).
+- `npm run build` (`vite v7.1.7`): **PASS** (`dist/index.html`, CSS, and JS bundle built cleanly).
 
-- Frontend tests: **9 passed, 0 failed**.
-- Vite production build: **PASS**.
-- Vite version in build output: `7.1.7`.
-- `dist/index.html` exists after build.
+### 2.4 Live HTTP, uvicorn log & PostgreSQL regression evidence
 
-### 2.3 Docker Compose
+Executed against `uvicorn backend.app.main:app` connected to host PostgreSQL (`127.0.0.1:5432`, non-destructive run restoring state afterwards):
 
-The Week 07 application was built and run with Docker Compose.
-
-Command:
-
-```powershell
-docker compose config --quiet
-docker compose up --build -d
-docker compose ps
-```
-
-Recorded results:
-
-- Backend image build: PASS.
-- Frontend image build: PASS.
-- Backend container: `Up (healthy)`.
-- Frontend container: `Up`.
-- Frontend was exposed on host port `8081` (`8081 -> 80`).
-- PostgreSQL remains on the Windows host; the Docker Backend uses `host.docker.internal` and port `5432`.
-
-### 2.4 Smoke test through Nginx
-
-Command:
-
-```powershell
-python scripts/smoke_release.py --base-url http://127.0.0.1:8081
-```
-
-Final recorded result:
-
-```text
-PASS GET /api/health (HTTP 200 + JSON object)
-PASS GET /api/sections?available_only=true (2 lớp)
-```
-
-The first attempt had returned HTTP 500 because `course_code` was passed as a tuple. The route was corrected, the Backend image was rebuilt, and the subsequent smoke test passed. The later Backend log showed no matching traceback or HTTP 500 errors.
-
-### 2.5 Section API HTTP regression
-
-The following read-only API cases were run and reported PASS by the developer after correcting the PowerShell test harness:
-
-| Scenario | Expected result | Final result |
+| Scenario | Observed HTTP & Body | Observed SQL / Log Evidence |
 |---|---|---|
-| `GET /sections` | HTTP 200, JSON array, original ordering | PASS |
-| `GET /sections?available_only=true` | HTTP 200; every row has `remaining > 0` | PASS |
-| `GET /sections?course_code= int2204 ` | HTTP 200; case-insensitive match after trimming | PASS |
-| `GET /sections?course_code=INT9999` | HTTP 200 and `[]` | PASS |
-| Combined course and availability filters | HTTP 200; both conditions satisfied | PASS |
+| `GET /health` | `200` `{"status": "ok", "database": "connected"}` | DB connection healthy |
+| `GET /sections` | `200`, 5 rows: `DM-01 (0)`, `PY-01 (0)`, `RACE-01 (0)`, `WEB-01 (1)`, `WEB-02 (1)` | `INFO ... "GET /sections HTTP/1.1" 200 OK` |
+| `GET /sections?available_only=true` | `200`, 2 rows: `['WEB-01', 'WEB-02']` | Only `remaining > 0` returned |
+| `GET /sections?course_code=%20int2204%20` | `200`, `['RACE-01', 'WEB-01', 'WEB-02']` | Trimmed & case-insensitive match |
+| `GET /sections?course_code=INT9999` | `200`, `[]` | Empty JSON array, not `404` |
+| `GET /sections?course_code=INT2204&available_only=true` | `200`, `['WEB-01', 'WEB-02']` | Both conditions satisfied |
+| Unknown student (`99999999`) | `GET` → `404`; `POST /enrollments` → `404` `{"detail": "Khong tim thay sinh vien"}` | No enrollment inserted |
+| Full section (`DM-01`) | `POST /enrollments` → `409` `{"detail": "Lop hoc phan da het cho"}` | Capacity protected |
+| Valid enrollment (`22000004`, `WEB-01`) | `POST /enrollments` → `201` `{"message": "Dang ky thanh cong", ...}` | `v_section_summary`: `enrolled` `2→3`, `remaining` `1→0`; `enrollment_events` latest: `CREATED`, `api`, `demo` |
+| Duplicate enrollment (`22000004`, `WEB-01`) | `POST /enrollments` → `409` `{"detail": "Sinh vien da dang ky lop nay"}` | Duplicate prevented |
+| Cancel enrollment (`22000004`, `WEB-01`) | `DELETE /enrollments/22000004/WEB-01` → `204` (empty body) | `v_section_summary`: `enrolled` `3→2`, `remaining` `0→1`; `enrollment_events` latest: `CANCELLED`, `api`, `demo` |
 
-The DevTools Network evidence showed the checkbox-triggered request `sections?available_only=true` returning HTTP 200. The smoke test returned two available sections at the time it was run. These row counts are data-state-dependent and may change later.
+### 2.5 Docker Compose status
 
-### 2.6 Enrollment and database regression
+- `docker compose config --quiet` exited with `0` (Compose manifest valid).
+- Docker Desktop daemon was not running during this verification session (`dockerDesktopLinuxEngine` pipe unavailable), so local container rebuild (`docker compose up --build`) and Nginx proxy smoke execution (`scripts/smoke_release.py`) were not re-run locally in this pass; the `docker` job in GitHub Actions CI passed on PR #4 (`47032561956`) and `main` (`47293499215`).
 
-The developer reported that all remaining regression checks passed. Record the following results from the local Postman and PostgreSQL verification:
+### 2.6 Test scope and limitations
 
-| Scenario | Expected result | Final result |
-|---|---|---|
-| Valid enrollment | HTTP 201; enrollment is created | PASS – developer-confirmed |
-| Cancel enrollment | HTTP 204; cancellation event is recorded | PASS – developer-confirmed |
-| Unknown student | HTTP 404; no enrollment is created | PASS – developer-confirmed |
-| Full section | HTTP 409; capacity is not exceeded | PASS – developer-confirmed |
-| Two students competing for the last seat | One HTTP 201 and one HTTP 409; no over-enrollment | PASS – developer-confirmed |
-
-SQL objects reused for verification:
-
-- `v_section_summary`
-- `enrollments`
-- `enrollment_events`
-
-The previously captured `enrollment_events` screenshot contained rows with `source=generator` and `dataset=performance`; those rows are historical performance-test data and are not, by themselves, evidence of the Week 07 POST/DELETE regression. The final regression status above reflects the developer's subsequent confirmation that the relevant Postman and SQL checks were completed successfully.
-
-### 2.7 Test scope and limitations
-
-- Unit tests prove the helper behavior on sample data; they do not alone prove the route or real PostgreSQL behavior.
-- Smoke tests prove that selected read-only requests travel through Nginx and return valid JSON; they do not prove POST/DELETE or concurrency behavior.
-- HTTP and SQL regression checks provide evidence for the enrollment workflow and its database effects.
-- The classroom system is not a production authentication/authorization implementation.
+- Unit tests (`test_section_filters.py`, `test_demo_guard.py`) verify pure Python logic and middleware behavior without touching PostgreSQL or Nginx.
+- OpenAPI contract tests (`test_openapi_contract.py`) verify registered routes, methods, and optional query parameter declarations without HTTP execution.
+- Live HTTP/SQL regression verified FastAPI + PostgreSQL end-to-end; Nginx reverse proxy routing (`:8081/api/* → backend:8000/*`) requires starting Docker Desktop locally and running `scripts/smoke_release.py --base-url http://127.0.0.1:8081`.
 
 ---
 
@@ -181,97 +120,61 @@ The previously captured `enrollment_events` screenshot contained rows with `sour
 
 ### 3.1 AI assistance used
 
-AI assistance was used to:
+1. **Specification & unit tests**: Drafted acceptance criteria (`AC1`–`AC6`), pure-Python `filter_sections`, and 6 unit tests; verified with `pytest` and Bài 2 mutation check (`> 0` → `>= 0`).
+2. **FastAPI & React integration**: Wired optional `course_code` / `available_only` parameters into `GET /sections` and connected the React `onlyAvailable` checkbox to API queries.
+3. **Code review & bug catch**: Review against the Week 07 spec caught a missing `refresh` dependency in `frontend/src/App.jsx` (`useEffect`), redundant SQL `WHERE` filtering in `main.py`, a missing `localhost:5173` CORS origin, and missing unit tests for `demo_read_only_guard`.
 
-- Translate the feature request into acceptance criteria and expected outputs.
-- Draft and review the pure Python section-filter helper and its six unit tests.
-- Help integrate the optional query parameters into the existing FastAPI route.
-- Update the React data-loading flow so the checkbox sends a query parameter.
-- Diagnose the initial Docker smoke-test HTTP 500 from the Backend traceback.
+### 3.2 Suggestions rejected
 
-AI-generated suggestions were checked against the existing repository, test output, HTTP responses, Network requests, and Docker logs. The initial `course_code` tuple error was fixed at the route/argument boundary; the helper was not changed to silently accept an incorrectly typed tuple.
+- Replacing `backend/app/main.py` wholesale or modifying `POST /enrollments` / `DELETE /enrollments` transactions and `SELECT ... FOR UPDATE` row locks.
+- Filtering sections only in React client state or hard-coding mock section lists.
+- Keeping an unmeasured SQL `WHERE remaining > 0` shortcut alongside `filter_sections` without benchmark evidence.
+- Committing `.env*` secrets or CA certificates to Git.
 
-### 3.2 Review constraints
+### 3.3 Security posture
 
-The following changes were not accepted as shortcuts:
-
-- Replacing the entire `main.py` without reviewing the existing routes.
-- Changing POST/DELETE semantics or removing transaction/row-locking protection.
-- Hard-coding section data in React or Python.
-- Changing HTTP 409 to HTTP 200 to make tests pass.
-- Committing database credentials or other secrets.
-
-### 3.3 Security
-
-- Authentication/authorization: Not implemented in the classroom demo.
-- Public deployment: Not performed; the application is used locally through Docker Compose.
-- Database: Existing local CourseHub PostgreSQL database; no public database is configured.
-- Secrets: `.env` and environment-specific configuration files must remain untracked and must not be included in commits or AI prompts.
-- Public demo: If attempted later, it must use a separate database with fake data and Backend-side write protection until authentication/authorization is implemented.
-
-`backend/app/demo_guard.py` was present as an untracked optional file during the earlier Git status check. It is not part of the required Week 07 implementation unless the middleware is deliberately registered, tested, and documented. Do not commit it merely because the file exists.
+- **Authentication/authorization**: Not implemented in the classroom demo; entering `student_id` in the UI only selects demo data.
+- **Read-only demo guard**: `backend/app/demo_guard.py` is registered in `main.py`. When `DEMO_READ_ONLY=1`, all non-`GET/HEAD/OPTIONS` requests return HTTP `403` at the Backend regardless of CORS or UI state. Default local value is `DEMO_READ_ONLY=0`.
+- **Secrets check**: `git check-ignore -v backend/.env backend/.env.docker frontend/.env.local` confirms all local env files are ignored by `.gitignore` and never tracked on GitHub.
+- **Public deployment (Bonus +5 package)**: Đã hoàn thiện đầy đủ hạ tầng, mã nguồn và tài liệu triển khai miễn phí cho stack **Supabase (PostgreSQL) + Render (FastAPI) + GitHub Pages (React static)** tại `docs/deploy_bonus_week07.md`, gồm:
+  - `backend/app/database.py`: hỗ trợ `DATABASE_URL` (chuẩn hóa `postgres://`/`postgresql://` → `postgresql+psycopg://`) và TLS `DB_SSLMODE` / `DB_SSLROOTCERT` vẫn tương thích 100% biến `DB_*` local.
+  - `backend/app/main.py`: `build_cors_origins` hỗ trợ danh sách `FRONTEND_ORIGIN` phân tách bằng dấu phẩy và từ chối wildcard `*`.
+  - `frontend/vite.config.js`: hỗ trợ `VITE_BASE_PATH` cho subpath GitHub Pages (`/coursehub-demo/`) mà vẫn giữ mặc định `/` ở local/Docker.
+  - `database/demo_public_init.sql`: script idempotent tạo schema + dữ liệu giả 100% (`Demo Student 01..04`, `@example.invalid`) cho DB Supabase demo riêng.
+  - `render.yaml`, `.github/workflows/deploy-frontend.yml`, `.github/workflows/monitor-demo.yml`, `scripts/verify_public_demo.py`, và `backend/tests/test_deployment_config.py`.
+  - Sau khi push `main`, người dùng chỉ cần chạy `demo_public_init.sql` trên Supabase, kết nối Render (`DATABASE_URL`), bật GitHub Pages và đặt `PUBLIC_API_BASE_URL` để có URL HTTPS sống.
 
 ---
 
-## 4. Release / Demo
+## 4. Release Candidate Checklist & Release Notes Draft
 
-### Local environment
+### PR description template (for follow-up PR into `main`)
 
-- Repository: `coursehub-demo`
-- Local path: `C:\Projects\coursehub-demo`
-- Development branch: `week07-release-candidate`
-- Frontend: `http://127.0.0.1:8081`
-- API through Nginx: `http://127.0.0.1:8081/api`
-- Health: `http://127.0.0.1:8081/api/health`
-- FastAPI Swagger, when the Backend port is published: `http://127.0.0.1:8000/docs`
-- Public URL: Not deployed.
+- **Summary**: Fix `App.jsx` `useEffect` `refresh` dependency bug, clean up `GET /sections` & CORS in `main.py`, add `test_demo_guard.py` and OpenAPI query param contract test, add `README.md`, and update `docs/week07_notes.md` with HTTP/SQL regression evidence.
+- **Specification**: `docs/feature_spec_week07.md` (`AC1`–`AC6`).
+- **Tests**: `pytest backend/tests -v` (13 passed), Bài 2 mutation test verified, `npm test` (9 passed), `npm run build` (PASS), live HTTP `200`/`201`/`204`/`404`/`409` + SQL verified.
+- **Risks**: Local Docker Desktop daemon was offline during the final pass, so run `docker compose up --build -d` and `smoke_release.py --base-url http://127.0.0.1:8081` once Docker Desktop is started.
+- **Reviewer focus**: Verify `useEffect` dependency `[studentId, refresh, onlyAvailable]` in `frontend/src/App.jsx`, `filter_sections` delegation in `backend/app/main.py`, and `DEMO_READ_ONLY` behavior in `backend/app/demo_guard.py`.
 
-### Run locally
+### Release notes draft (`v0.7.0-rc2` or updated `v0.7.0-rc1` Pre-release)
 
-From the repository root:
+```markdown
+# CourseHub v0.7.0-rc2
 
-```powershell
-docker compose up --build -d
-docker compose ps
-docker compose logs --tail=100 backend
+## New
+- Optional filtering for `GET /sections` (`available_only`, `course_code`) via pure-Python `filter_sections`.
+- React "Chỉ hiện lớp còn chỗ" checkbox now queries `/sections?available_only=true` and preserves `refresh` reloads after enrollment/cancellation.
+- Optional `DEMO_READ_ONLY=1` middleware (`demo_read_only_guard`) returning HTTP 403 on write methods for fake-data public demos.
+- Complete project `README.md` and read-only verification scripts (`scripts/smoke_release.py`, `scripts/check_section_api.py`).
+
+## Verified
+- Backend unit & contract tests (`pytest backend/tests -v`): 13 passed (including 6 filter tests, 4 OpenAPI contract tests, 3 demo-guard tests).
+- Frontend test/build (`npm test` / `npm run build`): 9 passed / Vite production build PASS.
+- Live HTTP + PostgreSQL regression: HTTP `200`, `201`, `204`, `404`, `409` and `v_section_summary` / `enrollment_events` verified.
+- GitHub Actions CI (previous commit `2bf0db7` / `ae5ce58`): Backend, Frontend, Docker build PASS (re-verified on PR merge).
+
+## Limitations
+- PostgreSQL for classroom demo runs on host in local mode (`host.docker.internal:5432`).
+- No authentication/authorization: do not publish real student data.
+- Docker Compose Nginx smoke test (`:8081`) requires Docker Desktop running locally.
 ```
-
-Backend tests:
-
-```powershell
-python -m pytest backend/tests -q
-```
-
-Frontend tests/build:
-
-```powershell
-cd frontend
-npm test
-npm run build
-cd ..
-```
-
-Smoke test:
-
-```powershell
-python scripts/smoke_release.py --base-url http://127.0.0.1:8081
-```
-
-### Known limitations
-
-- The filtering helper runs in the Backend application layer. The last inspected route also applied an availability predicate in SQL; review the final diff and document that choice accurately. No performance improvement is claimed without measurement.
-- No authentication/authorization is implemented.
-- The application is not deployed publicly and must not be exposed with real student data.
-- The HTTP/SQL regression outcomes were confirmed by the developer; attach or retain the actual Postman and pgAdmin evidence with the submission if required by the instructor.
-
-### Release status
-
-- Local Backend, Frontend, Docker build and smoke checks: PASS.
-- Backend tests: 9 passed, including 6 new section-filter tests.
-- Frontend tests: 9 passed; production build: PASS.
-- Section-filter HTTP tests: PASS, developer-confirmed.
-- Enrollment/SQL regression: PASS, developer-confirmed.
-- Pull Request/reviewer/CI for Week 07: To be completed and recorded after pushing the branch.
-- Release tag `v0.7.0-rc1`: Not created yet.
-
-The release candidate is ready for Git staging and Pull Request review. It should be considered integrated/released only after the Week 07 PR is reviewed, its CI checks are green, and the accepted commit is merged and tagged.

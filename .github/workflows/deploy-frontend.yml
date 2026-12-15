@@ -1,0 +1,101 @@
+name: Deploy Frontend (GitHub Pages)
+
+on:
+  push:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: "Public HTTPS URL of the Render FastAPI service (overrides PUBLIC_API_BASE_URL)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      should_deploy: ${{ steps.config.outputs.should_deploy }}
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Resolve public API URL
+        id: config
+        shell: bash
+        env:
+          INPUT_URL: ${{ inputs.api_base_url }}
+          VAR_URL: ${{ vars.PUBLIC_API_BASE_URL }}
+        run: |
+          API_URL="${INPUT_URL:-$VAR_URL}"
+          API_URL="${API_URL%/}"
+          if [ -z "$API_URL" ]; then
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              echo "Error: Set Repository Variable PUBLIC_API_BASE_URL or pass api_base_url input." >&2
+              exit 1
+            fi
+            echo "PUBLIC_API_BASE_URL is not configured yet; skipping GitHub Pages deploy." >> "$GITHUB_STEP_SUMMARY"
+            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+          echo "api_base_url=$API_URL" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v7
+        if: steps.config.outputs.should_deploy == 'true'
+        with:
+          node-version: "22.12.0"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        if: steps.config.outputs.should_deploy == 'true'
+        run: npm ci
+
+      - name: Test frontend
+        if: steps.config.outputs.should_deploy == 'true'
+        run: npm test
+
+      - name: Build frontend for GitHub Pages
+        if: steps.config.outputs.should_deploy == 'true'
+        env:
+          VITE_BASE_PATH: /${{ github.event.repository.name }}/
+          VITE_API_BASE_URL: ${{ steps.config.outputs.api_base_url }}
+        run: npm run build
+
+      - name: Setup Pages
+        if: steps.config.outputs.should_deploy == 'true'
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        if: steps.config.outputs.should_deploy == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: frontend/dist
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.should_deploy == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

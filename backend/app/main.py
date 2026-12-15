@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 
 from fastapi import FastAPI, HTTPException, Query, Response, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -9,6 +10,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from .database import engine
 from .schemas import EnrollmentCreate
+from backend.app.demo_guard import demo_read_only_guard
 from backend.app.section_filters import filter_sections
 
 logger = logging.getLogger(__name__)
@@ -19,16 +21,25 @@ app = FastAPI(
     description="API thuc hanh Buoi 4 - transaction, locking va hieu nang",
 )
 
-from backend.app.demo_guard import demo_read_only_guard
-
 app.middleware("http")(demo_read_only_guard)
+
+def build_cors_origins(raw_origins: str | None = None) -> list[str]:
+    """Allow local Vite dev origins plus comma-separated FRONTEND_ORIGIN values (never '*')."""
+    origins = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ]
+    raw = os.getenv("FRONTEND_ORIGIN", "") if raw_origins is None else raw_origins
+    for part in raw.split(","):
+        origin = part.strip().rstrip("/")
+        if origin and origin != "*" and origin not in origins:
+            origins.append(origin)
+    return origins
+
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],
+    allow_origins=build_cors_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -90,14 +101,14 @@ def list_sections(
     course_code: str | None = None,
     available_only: bool = False,
 ) -> list[dict[str, object]]:
-    sql = "SELECT class_id, course_code, capacity, enrolled, remaining FROM v_section_summary"
-    if available_only:
-        sql += " WHERE remaining > 0"
-    sql += " ORDER BY class_id"
+    sql = (
+        "SELECT class_id, course_code, capacity, enrolled, remaining "
+        "FROM v_section_summary ORDER BY class_id"
+    )
     with engine.connect() as connection:
         rows = connection.execute(text(sql)).mappings().all()
     return filter_sections(
-        rows,
+        [dict(row) for row in rows],
         course_code=course_code,
         available_only=available_only,
     )
