@@ -77,7 +77,7 @@ export default function App() {
     loadData();
 
     return () => controller.abort();
-  }, [studentId, onlyAvailable]);
+  }, [studentId, refresh, onlyAvailable]);
 
   // Xác nhận mã sinh viên.
   function chooseStudent(event) {
