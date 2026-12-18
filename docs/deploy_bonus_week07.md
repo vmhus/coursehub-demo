@@ -137,10 +137,32 @@ curl.exe -i -X POST https://<render-service>.onrender.com/enrollments `
 
 ---
 
-## 6. Trạng thái & Bằng chứng URL thực tế (điền sau khi kích hoạt Render + Pages)
+## 6. Trạng thái & Bằng chứng URL thực tế (đã triển khai & kiểm chứng)
 
-- **Branch / Commit chuẩn bị hạ tầng Bonus:** `week07-release-candidate` (sẵn sàng merge vào `main`)
-- **Public Frontend URL (GitHub Pages):** *(chưa kích hoạt — sẽ là `https://vmhus.github.io/coursehub-demo/` sau khi bật Pages & set `PUBLIC_API_BASE_URL`)*
-- **Public API URL (Render):** *(chưa kích hoạt — điền `https://<service>.onrender.com` sau khi tạo Web Service trên Render)*
-- **Supabase Demo DB:** Đã chuẩn bị project Supabase của sinh viên + script `database/demo_public_init.sql`
-- **Kết quả `scripts/verify_public_demo.py`:** *(đã kiểm chứng cơ chế với local `uvicorn` ở `DEMO_READ_ONLY=1`; chạy lại với URL HTTPS thật sau khi deploy để đính kèm log nộp bài)*
+- **PR & Release:**
+  - PR #5 (`week07-release-candidate` → `main`): `https://github.com/vmhus/coursehub-demo/pull/5` (review comment `#issuecomment-7765602127`, merged tại commit `5d5f3d4`; `CourseHub CI` run `49763451371`: `backend`, `frontend`, `docker` PASS).
+  - Pre-release `CourseHub v0.7.0-rc2`: `https://github.com/vmhus/coursehub-demo/releases/tag/v0.7.0-rc2`.
+- **Public Frontend URL (GitHub Pages):** `https://vmhus.github.io/coursehub-demo/`
+  - Workflow `Deploy Frontend (GitHub Pages)` (run #3): `https://github.com/vmhus/coursehub-demo/actions/runs/50255492272` (`build` + `deploy` PASS).
+- **Public API URL (Render):** `https://coursehub-demo-api.onrender.com`
+  - Deploy `dep-dcie1ssipgvc738pplig` (`Live`, `DEMO_READ_ONLY=1`, `DB_SSLMODE=require`, `FRONTEND_ORIGIN=https://vmhus.github.io`).
+  - `/health`: `{"status":"ok","database":"connected"}` (HTTP `200`); `/sections`: trả 5 lớp demo JSON.
+- **Supabase Demo DB:** `coursehub-demo-db` (project ref `qsklckxjjxbmdbohejcy`), khởi tạo bằng `database/demo_public_init.sql` (100% dữ liệu giả; `v_section_summary` xác nhận 5 lớp: `DM-01` remaining=`0`, `PY-01` remaining=`1`, `RACE-01` remaining=`1`, `WEB-01` remaining=`1`, `WEB-02` remaining=`2`).
+- **GitHub Actions Monitoring (`monitor-demo.yml`):** Run #6 `https://github.com/vmhus/coursehub-demo/actions/runs/50255703693` (`Success`, `ALL PUBLIC DEMO CHECKS PASSED`).
+- **Kiểm chứng UI trên `https://vmhus.github.io/coursehub-demo/`:** Tải đủ 5 lớp demo, bật checkbox "Chỉ hiện lớp còn chỗ" lọc còn 4 lớp (`DM-01` bị loại), bấm "Đăng ký" trên `WEB-01` hiển thị cảnh báo `HTTP 403: Public demo: read-only mode`.
+- **Kết quả `scripts/verify_public_demo.py` (chạy trực tiếp tới URL HTTPS công khai):**
+
+```text
+PASS GET /health (HTTP 200, 1639 ms, attempt 1)
+PASS GET /sections (HTTP 200, 5 rows, 938 ms)
+PASS GET /sections?available_only=true (HTTP 200, 4 rows, 1328 ms)
+PASS GET /sections?course_code=%20int2204%20 (HTTP 200, 3 rows, 858 ms)
+PASS GET /sections?course_code=INT9999 (HTTP 200, [], 860 ms)
+PASS GET /sections?course_code=INT2204&available_only=true (HTTP 200, 3 rows, 936 ms)
+PASS POST /enrollments blocked with HTTP 403 (DEMO_READ_ONLY=1)
+PASS DELETE /enrollments blocked with HTTP 403 (DEMO_READ_ONLY=1)
+PASS CORS Access-Control-Allow-Origin matches https://vmhus.github.io (not '*')
+PASS GET https://vmhus.github.io/coursehub-demo (HTTP 200, React root detected)
+
+ALL PUBLIC DEMO CHECKS PASSED
+```

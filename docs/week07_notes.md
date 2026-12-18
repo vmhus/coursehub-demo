@@ -10,10 +10,12 @@
 - Base branch: `week06-docker-ci` (merged into `main` via PR #3 on `2026-12-04`)
 - Initial Week 7 PR: PR #4 (`week07-release-candidate` -> `week06-docker-ci`, merged `2026-12-04`, commit `2bf0db7`)
 - Previous tag: `v0.7.0-rc1` -> `2bf0db7` (initial RC before the follow-up fixes below)
+- Week 7 Final PR: PR #5 (`week07-release-candidate` -> `main`, merged `2026-12-16`, merge commit `5d5f3d4`, review comment `#issuecomment-7765602127`)
+- Pre-release tag: `v0.7.0-rc2` -> `5d5f3d4` (`https://github.com/vmhus/coursehub-demo/releases/tag/v0.7.0-rc2`)
 - GitHub Actions CI:
   - PR #4 run `47032561956` (`2bf0db7`): `backend`, `frontend`, `docker` all `success`
   - `main` push run `47293499215` (`ae5ce58`): `backend`, `frontend`, `docker` all `success`
-- Follow-up fix commit / PR: Pending user approval before committing and pushing follow-up fixes to `main` (fixing `useEffect` `refresh` dependency in `frontend/src/App.jsx`, cleaning up `backend/app/main.py`, adding `README.md`, adding `test_demo_guard.py`, strengthening `test_openapi_contract.py`, and completing evidence in this document).
+  - PR #5 run `49763451371` (`02774e5`): `backend`, `frontend`, `docker` all `success`
 
 ### Feature description
 
@@ -142,39 +144,41 @@ Executed against `uvicorn backend.app.main:app` connected to host PostgreSQL (`1
   - `frontend/vite.config.js`: hỗ trợ `VITE_BASE_PATH` cho subpath GitHub Pages (`/coursehub-demo/`) mà vẫn giữ mặc định `/` ở local/Docker.
   - `database/demo_public_init.sql`: script idempotent tạo schema + dữ liệu giả 100% (`Demo Student 01..04`, `@example.invalid`) cho DB Supabase demo riêng.
   - `render.yaml`, `.github/workflows/deploy-frontend.yml`, `.github/workflows/monitor-demo.yml`, `scripts/verify_public_demo.py`, và `backend/tests/test_deployment_config.py`.
-  - Sau khi push `main`, người dùng chỉ cần chạy `demo_public_init.sql` trên Supabase, kết nối Render (`DATABASE_URL`), bật GitHub Pages và đặt `PUBLIC_API_BASE_URL` để có URL HTTPS sống.
+  - **Đã triển khai & kiểm chứng sống**:
+    - Supabase DB (`coursehub-demo-db`, ref `qsklckxjjxbmdbohejcy`) đã chạy `demo_public_init.sql` (5 lớp dữ liệu giả).
+    - Render API (`https://coursehub-demo-api.onrender.com`, deploy `dep-dcie1ssipgvc738pplig`) đang `Live`, `/health` trả `200`, `POST`/`DELETE` trả `403`.
+    - GitHub Pages (`https://vmhus.github.io/coursehub-demo/`, run `50255492272`) & Monitoring (`50255703693`) đều `Success`; `verify_public_demo.py` đạt `ALL PUBLIC DEMO CHECKS PASSED`.
 
 ---
 
-## 4. Release Candidate Checklist & Release Notes Draft
+## 4. Release Candidate Checklist & Published Release Summary
 
-### PR description template (for follow-up PR into `main`)
+- **PR #5 (merged into `main` at `5d5f3d4`)**: `https://github.com/vmhus/coursehub-demo/pull/5` (`backend`, `frontend`, `docker` all PASS on run `49763451371`).
+- **Published Pre-release (`v0.7.0-rc2`)**: `https://github.com/vmhus/coursehub-demo/releases/tag/v0.7.0-rc2`
+- **Public Demo URLs**:
+  - Frontend (GitHub Pages): `https://vmhus.github.io/coursehub-demo/`
+  - Backend API (Render): `https://coursehub-demo-api.onrender.com`
+  - Monitoring run: `https://github.com/vmhus/coursehub-demo/actions/runs/50255703693`
 
-- **Summary**: Fix `App.jsx` `useEffect` `refresh` dependency bug, clean up `GET /sections` & CORS in `main.py`, add `test_demo_guard.py` and OpenAPI query param contract test, add `README.md`, and update `docs/week07_notes.md` with HTTP/SQL regression evidence.
-- **Specification**: `docs/feature_spec_week07.md` (`AC1`–`AC6`).
-- **Tests**: `pytest backend/tests -v` (13 passed), Bài 2 mutation test verified, `npm test` (9 passed), `npm run build` (PASS), live HTTP `200`/`201`/`204`/`404`/`409` + SQL verified.
-- **Risks**: Local Docker Desktop daemon was offline during the final pass, so run `docker compose up --build -d` and `smoke_release.py --base-url http://127.0.0.1:8081` once Docker Desktop is started.
-- **Reviewer focus**: Verify `useEffect` dependency `[studentId, refresh, onlyAvailable]` in `frontend/src/App.jsx`, `filter_sections` delegation in `backend/app/main.py`, and `DEMO_READ_ONLY` behavior in `backend/app/demo_guard.py`.
-
-### Release notes draft (`v0.7.0-rc2` or updated `v0.7.0-rc1` Pre-release)
+### Published Release Notes (`v0.7.0-rc2`)
 
 ```markdown
 # CourseHub v0.7.0-rc2
 
 ## New
 - Optional filtering for `GET /sections` (`available_only`, `course_code`) via pure-Python `filter_sections`.
-- React "Chỉ hiện lớp còn chỗ" checkbox now queries `/sections?available_only=true` and preserves `refresh` reloads after enrollment/cancellation.
+- React "Chỉ hiện lớp còn chỗ" checkbox queries `/sections?available_only=true` and preserves `refresh` reloads after enrollment/cancellation.
 - Optional `DEMO_READ_ONLY=1` middleware (`demo_read_only_guard`) returning HTTP 403 on write methods for fake-data public demos.
-- Complete project `README.md` and read-only verification scripts (`scripts/smoke_release.py`, `scripts/check_section_api.py`).
+- Full Bonus Deployment setup (`render.yaml`, GitHub Pages CD, scheduled monitoring workflow, `verify_public_demo.py`, `demo_public_init.sql`, `README.md`, `docs/deploy_bonus_week07.md`).
 
 ## Verified
-- Backend unit & contract tests (`pytest backend/tests -v`): 13 passed (including 6 filter tests, 4 OpenAPI contract tests, 3 demo-guard tests).
+- Backend unit & contract tests (`pytest backend/tests -v`): 18 passed (6 filter tests, 4 OpenAPI contract tests, 3 demo-guard tests, 5 deployment config tests).
 - Frontend test/build (`npm test` / `npm run build`): 9 passed / Vite production build PASS.
 - Live HTTP + PostgreSQL regression: HTTP `200`, `201`, `204`, `404`, `409` and `v_section_summary` / `enrollment_events` verified.
-- GitHub Actions CI (previous commit `2bf0db7` / `ae5ce58`): Backend, Frontend, Docker build PASS (re-verified on PR merge).
+- GitHub Actions CI (`PR #5`): `backend`, `frontend`, `docker` all PASS.
+- Public Demo verification (`verify_public_demo.py` & `monitor-demo.yml`): HTTPS, `/health`, filters, HTTP `403` write guard, and strict CORS verified.
 
 ## Limitations
 - PostgreSQL for classroom demo runs on host in local mode (`host.docker.internal:5432`).
-- No authentication/authorization: do not publish real student data.
-- Docker Compose Nginx smoke test (`:8081`) requires Docker Desktop running locally.
+- No authentication/authorization: do not publish real student data; public demo uses separate fake-data DB with `DEMO_READ_ONLY=1`.
 ```
